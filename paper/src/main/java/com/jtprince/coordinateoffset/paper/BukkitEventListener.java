@@ -25,6 +25,7 @@ import org.bukkit.event.server.ServerLoadEvent;
 import org.jspecify.annotations.NullMarked;
 
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 
 @NullMarked
 class BukkitEventListener implements Listener {
@@ -68,7 +69,7 @@ class BukkitEventListener implements Listener {
         }
     }
 
-    private final Map<UUID, Location> lastDeathLocation = new HashMap<>();
+    private final Map<UUID, Location> lastDeathLocation = new ConcurrentHashMap<>();
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onPlayerDeath(PlayerDeathEvent event) {
         lastDeathLocation.put(event.getEntity().getUniqueId(), event.getEntity().getLocation());
@@ -88,7 +89,7 @@ class BukkitEventListener implements Listener {
             reason = OffsetProviderContext.ProvideReason.DEATH_RESPAWN;
         }
 
-        Location lastDeathLocation = this.lastDeathLocation.get(event.getPlayer().getUniqueId());
+        Location lastDeathLocation = this.lastDeathLocation.remove(event.getPlayer().getUniqueId());
         OffsetPlayer player = new PaperOffsetPlayer(event.getPlayer());
         core.getOffsetHolder().generateNextOffset(
             player,
@@ -172,7 +173,10 @@ class BukkitEventListener implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onPlayerQuit(PlayerQuitEvent event) {
-        core.getObfuscationOverrideStore().clear(event.getPlayer().getUniqueId());
+        UUID playerId = event.getPlayer().getUniqueId();
+        core.getObfuscationOverrideStore().clear(playerId);
+        lastDeathLocation.remove(playerId);
+        ((PaperOffsetSwapper) core.getAdapter().getOffsetSwapper()).cleanupPlayer(playerId);
         if (playerConfigToggleWatcher != null) {
             playerConfigToggleWatcher.forget(event.getPlayer());
         }

@@ -62,7 +62,9 @@ public class PartialStacktraceLogger {
         @Nullable Exception lastUnloggedException;
     }
     private record RateLimitEntryKey(Class<? extends Exception> clazz, String aggregateKey) {}
+    // Netty I/O threads log, the global region thread flushes. A plain HashMap races on both paths.
     private final HashMap<RateLimitEntryKey, RateLimitEntry> activeRateLimits = new HashMap<>();
+    private final Object rateLimitLock = new Object();
 
     /**
      * Log a stacktrace based on an exception, including frames between the exception itself and the caller of this
@@ -83,36 +85,43 @@ public class PartialStacktraceLogger {
                                             long rateLimitIntervalMs, String aggregateKey) {
         long currentTime = System.currentTimeMillis();
         RateLimitEntryKey key = new RateLimitEntryKey(e.getClass(), aggregateKey);
-        RateLimitEntry entry = activeRateLimits.get(key);
-
-        boolean print = true;
-        if (entry == null) {
-            entry = new RateLimitEntry();
-            entry.lastLoggedTime = currentTime;
-            activeRateLimits.put(key, entry);
-        } else {
-            if (currentTime - entry.lastLoggedTime < rateLimitIntervalMs) {
+        boolean print;
+        int suppressed = 0;
+        long elapsedMs = 0;
+        synchronized (rateLimitLock) {
+            RateLimitEntry entry = activeRateLimits.get(key);
+            print = true;
+            if (entry == null) {
+                entry = new RateLimitEntry();
+                entry.lastLoggedTime = currentTime;
+                activeRateLimits.put(key, entry);
+            } else if (currentTime - entry.lastLoggedTime < rateLimitIntervalMs) {
                 print = false;
             }
-        }
 
-        if (print) {
-            if (entry.numUnloggedOccurrences > 0) {
-                logger.severe(entry.numUnloggedOccurrences +
-                    " occurrence" + (entry.numUnloggedOccurrences == 1 ? "" : "s") +
-                    " of the following exception " + (entry.numUnloggedOccurrences == 1 ? "was" : "were") +
-                    " rate limited for " + aggregateKey +
-                    " in the last " + (currentTime - entry.lastLoggedTime) + "ms.");
+            if (print) {
+                suppressed = entry.numUnloggedOccurrences;
+                elapsedMs = currentTime - entry.lastLoggedTime;
                 entry.lastLoggedTime = currentTime;
                 entry.numUnloggedOccurrences = 0;
                 entry.lastUnloggedStacktrace = null;
                 entry.lastUnloggedException = null;
+            } else {
+                entry.numUnloggedOccurrences++;
+                entry.lastUnloggedStacktrace = getStackTraceString(message, e);
+                entry.lastUnloggedException = e;
+            }
+        }
+
+        if (print) {
+            if (suppressed > 0) {
+                logger.severe(suppressed +
+                    " occurrence" + (suppressed == 1 ? "" : "s") +
+                    " of the following exception " + (suppressed == 1 ? "was" : "were") +
+                    " rate limited for " + aggregateKey +
+                    " in the last " + elapsedMs + "ms.");
             }
             logStacktrace(message, e);
-        } else {
-            entry.numUnloggedOccurrences++;
-            entry.lastUnloggedStacktrace = getStackTraceString(message, e);
-            entry.lastUnloggedException = e;
         }
 
         return print;
@@ -136,22 +145,26 @@ public class PartialStacktraceLogger {
      */
     public void flushRateLimits(long minAgeMs) {
         long currentTime = System.currentTimeMillis();
-        activeRateLimits.keySet().removeIf(key -> {
-            RateLimitEntry entry = activeRateLimits.get(key);
-
-            boolean flush = (currentTime - entry.lastLoggedTime >= minAgeMs);
-
-            if (flush && entry.numUnloggedOccurrences > 0) {
-                logger.severe(entry.numUnloggedOccurrences +
-                    " occurrence" + (entry.numUnloggedOccurrences == 1 ? "" : "s") +
-                    " of " + entry.lastUnloggedException.getClass().getSimpleName() +
-                    " " + (entry.numUnloggedOccurrences == 1 ? "was" : "were") +
-                    " rate limited for " + key.aggregateKey +
-                    " in the last " + (currentTime - entry.lastLoggedTime) + "ms. Last stacktrace was:");
-                logger.severe(entry.lastUnloggedStacktrace);
-            }
-            return flush;
-        });
+        java.util.List<String> pending = new java.util.ArrayList<>();
+        synchronized (rateLimitLock) {
+            activeRateLimits.entrySet().removeIf(entry -> {
+                RateLimitEntry value = entry.getValue();
+                boolean flush = currentTime - value.lastLoggedTime >= minAgeMs;
+                if (flush && value.numUnloggedOccurrences > 0 && value.lastUnloggedException != null) {
+                    pending.add(value.numUnloggedOccurrences +
+                        " occurrence" + (value.numUnloggedOccurrences == 1 ? "" : "s") +
+                        " of " + value.lastUnloggedException.getClass().getSimpleName() +
+                        " " + (value.numUnloggedOccurrences == 1 ? "was" : "were") +
+                        " rate limited for " + entry.getKey().aggregateKey +
+                        " in the last " + (currentTime - value.lastLoggedTime) + "ms. Last stacktrace was:");
+                    pending.add(value.lastUnloggedStacktrace == null ? "" : value.lastUnloggedStacktrace);
+                }
+                return flush;
+            });
+        }
+        for (String line : pending) {
+            logger.severe(line);
+        }
     }
 
 //    public static void recursiveException(int frameCount) {

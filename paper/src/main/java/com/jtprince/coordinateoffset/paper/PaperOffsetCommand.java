@@ -22,8 +22,10 @@ import org.bukkit.Bukkit;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Consumer;
 
 @SuppressWarnings("UnstableApiUsage")
 public class PaperOffsetCommand {
@@ -145,7 +147,8 @@ public class PaperOffsetCommand {
             new PaperOffsetPlayer(target),
             isVerbose
         );
-        return toResult(core.getCommandExecutor().execute(offsetQueryCommand));
+        return runOnTargetRegion(target, ignored ->
+            core.getCommandExecutor().execute(offsetQueryCommand));
     }
 
     private int regenerate(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
@@ -166,11 +169,10 @@ public class PaperOffsetCommand {
             return 0;
         }
 
-        OffsetRegenerateCommand offsetRegenerateCommand = new OffsetRegenerateCommand(
+        return runOnEachTargetRegion(targets, target -> core.getCommandExecutor().execute(new OffsetRegenerateCommand(
             toSender(context.getSource().getSender()),
-            targets.stream().map(PaperOffsetPlayer::new).toList()
-        );
-        return toResult(core.getCommandExecutor().execute(offsetRegenerateCommand));
+            List.of(new PaperOffsetPlayer(target))
+        )));
     }
 
     private int set(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
@@ -200,12 +202,38 @@ public class PaperOffsetCommand {
 
         ScalableOffset offset = Offset.scalable(x, z);
 
-        OffsetSetCommand offsetSetCommand = new OffsetSetCommand(
+        return runOnEachTargetRegion(targets, target -> core.getCommandExecutor().execute(new OffsetSetCommand(
             toSender(context.getSource().getSender()),
-            targets.stream().map(PaperOffsetPlayer::new).toList(),
+            List.of(new PaperOffsetPlayer(target)),
             offset
-        );
-        return toResult(core.getCommandExecutor().execute(offsetSetCommand));
+        )));
+    }
+
+    /**
+     * Console commands run on the global region. Reading another player's location or swapping their
+     * offset from there fails the Folia region check, so each target is hopped to its own scheduler.
+     */
+    private int runOnEachTargetRegion(List<Player> targets, Consumer<Player> action) {
+        List<Player> local = new ArrayList<>();
+        for (Player target : targets) {
+            if (Bukkit.isOwnedByCurrentRegion(target)) {
+                local.add(target);
+            } else {
+                target.getScheduler().run(plugin, task -> {
+                    if (target.isOnline()) {
+                        action.accept(target);
+                    }
+                }, null);
+            }
+        }
+        for (Player target : local) {
+            action.accept(target);
+        }
+        return Command.SINGLE_SUCCESS;
+    }
+
+    private int runOnTargetRegion(Player target, Consumer<Player> action) {
+        return runOnEachTargetRegion(List.of(target), action);
     }
 
     private static OffsetCommandSender toSender(CommandSender sender) {

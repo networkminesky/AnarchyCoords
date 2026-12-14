@@ -85,6 +85,9 @@ public final class CoordinateOffsetPaperPlugin extends JavaPlugin {
 
     @Override
     public void onDisable() {
+        if (adapter != null) {
+            adapter.getOffsetSwapper().shutdown();
+        }
         if (playerConfigToggleWatcher != null) {
             playerConfigToggleWatcher.stop();
             playerConfigToggleWatcher = null;

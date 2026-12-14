@@ -94,23 +94,29 @@ public final class PlayerConfigToggleWatcher {
     }
 
     private void pollOnlinePlayers() {
-        for (Player player : Bukkit.getOnlinePlayers()) {
-            boolean current = playerConfig.shouldRandomizeCoords(player);
+        // Snapshot first. getOnlinePlayers() must not be iterated while doing player work, and the
+        // preference read touches that player's data, so it runs on the owning region thread.
+        Player[] online = Bukkit.getOnlinePlayers().toArray(Player[]::new);
+        for (Player player : online) {
             UUID id = player.getUniqueId();
-            Boolean previous = lastRandomizeState.get(id);
-
-            if (previous != null && previous.booleanValue() != current) {
-                lastRandomizeState.put(id, current);
-                player.getScheduler().run(
-                    (Plugin) plugin,
-                    task -> applyPreferenceChange(player),
-                    null
-                );
-            } else {
-                lastRandomizeState.put(id, current);
-            }
+            player.getScheduler().run(
+                (Plugin) plugin,
+                task -> pollPlayer(player, id),
+                () -> lastRandomizeState.remove(id)
+            );
         }
-        lastRandomizeState.keySet().removeIf(uuid -> Bukkit.getPlayer(uuid) == null);
+    }
+
+    private void pollPlayer(Player player, UUID id) {
+        if (!player.isOnline()) {
+            lastRandomizeState.remove(id);
+            return;
+        }
+        boolean current = playerConfig.shouldRandomizeCoords(player);
+        Boolean previous = lastRandomizeState.put(id, current);
+        if (previous != null && previous.booleanValue() != current) {
+            applyPreferenceChange(player);
+        }
     }
 
     /**

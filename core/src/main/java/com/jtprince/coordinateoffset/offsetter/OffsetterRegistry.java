@@ -11,7 +11,6 @@ import com.jtprince.coordinateoffset.offsetter.plugin.OffsetterPluginMessage;
 import com.jtprince.coordinateoffset.offsetter.server.*;
 import org.jspecify.annotations.NullMarked;
 
-import java.lang.reflect.InvocationTargetException;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -113,9 +112,9 @@ public class OffsetterRegistry {
         if (associatedOffsetter == null) return;
 
         try {
-            PacketWrapper wrapper = (PacketWrapper) associatedOffsetter.wrapperClass.getConstructor(PacketSendEvent.class).newInstance(event);
+            PacketWrapper wrapper = associatedOffsetter.newWrapper(event);
             associatedOffsetter.offset(wrapper, offset, event.getUser());
-        } catch (NoSuchMethodException | InvocationTargetException | InstantiationException | IllegalAccessException e) {
+        } catch (ReflectiveOperationException e) {
             e.printStackTrace();
         }
     }
@@ -125,9 +124,9 @@ public class OffsetterRegistry {
         if (associatedOffsetter == null) return;
 
         try {
-            PacketWrapper wrapper = (PacketWrapper) associatedOffsetter.wrapperClass.getConstructor(PacketReceiveEvent.class).newInstance(event);
+            PacketWrapper wrapper = associatedOffsetter.newWrapper(event);
             associatedOffsetter.offset(wrapper, offset, event.getUser());
-        } catch (NoSuchMethodException | InvocationTargetException | InstantiationException | IllegalAccessException e) {
+        } catch (ReflectiveOperationException e) {
             e.printStackTrace();
         }
     }

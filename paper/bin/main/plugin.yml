@@ -1,0 +1,20 @@
+name: CoordinateOffset
+version: "${version}"
+main: com.jtprince.coordinateoffset.paper.CoordinateOffsetPaperPlugin
+api-version: "${apiVersion}"
+folia-supported: true
+authors: [ joshuaprince ]
+contributors: [ Cavallium ]
+website: https://github.com/joshuaprince/CoordinateOffset
+description: Configurably obfuscate players' coordinates.
+dependencies:
+  server:
+    packetevents:
+      load: BEFORE
+      required: true
+    GrimAC:
+      load: AFTER
+      required: false
+    AnarchyCore:
+      load: AFTER
+      required: false

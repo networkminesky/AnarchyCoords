@@ -24,16 +24,40 @@ import com.jtprince.coordinateoffset.FixedOffset;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
 
+import com.github.retrooper.packetevents.event.PacketReceiveEvent;
+import com.github.retrooper.packetevents.event.PacketSendEvent;
+
+import java.lang.reflect.Constructor;
 import java.util.Optional;
 
 @NullMarked
 public abstract class PacketOffsetter<T extends PacketWrapper<T>> {
     public final PacketTypeCommon[] packetTypes;
     public final Class<T> wrapperClass;
+    private volatile @Nullable Constructor<T> sendConstructor;
+    private volatile @Nullable Constructor<T> receiveConstructor;
 
     public PacketOffsetter(Class<T> wrapperClass, PacketTypeCommon... packetTypes) {
         this.packetTypes = packetTypes;
         this.wrapperClass = wrapperClass;
+    }
+
+    public T newWrapper(PacketSendEvent event) throws ReflectiveOperationException {
+        Constructor<T> constructor = sendConstructor;
+        if (constructor == null) {
+            constructor = wrapperClass.getConstructor(PacketSendEvent.class);
+            sendConstructor = constructor;
+        }
+        return constructor.newInstance(event);
+    }
+
+    public T newWrapper(PacketReceiveEvent event) throws ReflectiveOperationException {
+        Constructor<T> constructor = receiveConstructor;
+        if (constructor == null) {
+            constructor = wrapperClass.getConstructor(PacketReceiveEvent.class);
+            receiveConstructor = constructor;
+        }
+        return constructor.newInstance(event);
     }
 
     public abstract void offset(T packet, FixedOffset offset, User user);
